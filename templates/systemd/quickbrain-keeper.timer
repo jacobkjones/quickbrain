@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Quickbrain keeper around 03:00 daily
+
+[Timer]
+OnCalendar=*-*-* 03:07:00
+RandomizedDelaySec=10min
+Persistent=true
+AccuracySec=1min
+Unit=quickbrain-keeper.service
+
+[Install]
+WantedBy=timers.target

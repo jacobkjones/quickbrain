@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly Quickbrain distillation (brain-keeper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=7200
+ExecStart=%h/.local/share/quickbrain/bin/brain-keeper-nightly.sh
