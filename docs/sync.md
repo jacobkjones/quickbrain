@@ -20,6 +20,40 @@ In Obsidian, sign in, enable **Sync** in **Core plugins**, then connect or creat
 
 On another machine, connect the remote vault in Obsidian and let the initial sync finish. Run Quickbrain with `--mode existing` and that machine's local Brain path. For a Brain subfolder, Obsidian syncs the containing vault.
 
+## Use Obsidian Headless on a remote computer
+
+[Obsidian Headless](https://obsidian.md/help/sync/headless) needs an Obsidian Sync subscription and Node.js 22 or newer. Back up the vault first. Use one sync client per device. Quickbrain checks for known conflicting registrations, but it cannot detect every running sync client.
+
+A remote service with filesystem access may see the entire downloaded vault. Choose a trusted computer and consider a dedicated vault for shared notes. Authenticate in the provider’s terminal prompts. Keep passwords and encryption keys out of scripts and chat.
+
+```sh
+npm install -g obsidian-headless
+ob login
+ob sync-list-remote
+```
+
+Choose the intended remote vault. Replace both example names below. Start with an empty local folder. Stop if any command fails. Skip setup for an already linked vault.
+
+```sh
+vault="$HOME/Vaults/Work"
+mkdir -p "$vault"
+ob sync-setup --vault "Work" --path "$vault"
+ob sync --path "$vault"
+./install.sh --discover --root "$vault"
+```
+
+Check the initial download against a known note. The vault root and the Brain subfolder can differ. Use the same path for both when the Brain is the whole vault.
+
+```sh
+./install.sh --dry-run --sync obsidian-headless --vault "$vault" --wiki "$vault/Brain" --mode existing
+./install.sh --yes --sync obsidian-headless --vault "$vault" --wiki "$vault/Brain" --mode existing
+quickbrain sync status --json
+```
+
+Setup checks the local registration, login and Brain index. A configured client does not prove the remote is current. Run `quickbrain sync run` for a single provider sync of the **whole vault**, which may upload local changes. For continuous sync, supervise `ob sync --continuous --path "$vault"` instead. Keep one sync process per vault. Quickbrain does not start one automatically.
+
+If this machine cannot use Obsidian, choose a private GitHub repository or an externally synced folder. Do not layer two sync providers on the same folder.
+
 ## Use a private GitHub repository
 
 Authenticate first:

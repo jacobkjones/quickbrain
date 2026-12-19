@@ -4,6 +4,8 @@ Quickbrain lets coding agents share a folder of Markdown notes. When you start a
 
 [Walkthrough](https://quickbrain.dev/#how) · [Build a command](https://quickbrain.dev/#nightly) · [CLI reference](#cli-reference) · [MIT license](LICENSE)
 
+**Setting up another machine?** Follow the [agent and headless setup guide](INSTALL.md) before creating a wiki. It covers finding existing notes, connecting Obsidian Headless and giving Grok Bot or ChatGPT Dots a local skill.
+
 ## Why do the checkout tests keep failing?
 
 Two test files use the same shopping cart. Each passes on its own. Run them in parallel and they overwrite each other's cart items.
@@ -28,6 +30,7 @@ Quickbrain installs instructions that tell each agent to look up the relevant pr
 | What you want to do | Supported tools |
 | --- | --- |
 | Read and update the shared wiki during a chat | Claude Code, Codex, Cursor, Gemini CLI, Grok, OpenCode, Pi, Warp |
+| Generate a skill and instructions for manual activation | Grok Bot, ChatGPT Dots with local computer access |
 | Look back through saved chats automatically | Claude Code, Codex, Grok, Pi |
 | Run the model that suggests edits | Codex, Claude Code, Grok |
 
@@ -46,6 +49,8 @@ cd quickbrain
 The installer asks where to keep your notes, how to sync them and which agents to set up. You can create a wiki or use an existing folder, including a folder inside an Obsidian vault. Check the setup summary before you confirm. Nightly runs are off by default. Keep the wiki outside Git checkouts. If you intentionally keep notes in a trusted Git checkout, pass `--allow-git-wiki` for local, folder or Obsidian setup. GitHub sync has separate [private repository checks](docs/sync.md).
 
 You can skip the questions about your name, work, projects, people and preferences. If you answer them, the installer creates starter notes without overwriting existing ones. Keep your wiki outside this source checkout.
+
+Run `./install.sh --discover --json` to find local Brains. Preview changes with `./install.sh --dry-run`. For unattended setup, pass `--yes`. Add `--require-brain` to stop if the selected folder lacks a readable Brain Index.md. A detected agent can use notes even if its dream runner is signed out.
 
 For a noninteractive install with two agents:
 
@@ -126,7 +131,11 @@ These are alternatives. Run one to save your choice for manual and scheduled dre
 | `quickbrain doctor --probe` | Also send a small live request to the selected model. |
 | `quickbrain lint` | Check links, footnotes, metadata and index coverage. |
 | `quickbrain compact` | List long notes and index entries for you to shorten. This command only reports. |
-| `quickbrain sync status` | Check this machine's sync setup. |
+| `quickbrain discover --json` | Find local wikis and Obsidian vaults. |
+| `quickbrain doctor --json` | Check notes, sync settings and runner access without calling a model. |
+| `quickbrain sync status --json` | Check the selected provider and see the next step. |
+| `quickbrain sync run` | Run Obsidian Headless once for the configured vault. |
+| `quickbrain agent verify` | Test index access. Add `--write` for a temporary file check. |
 
 ## Schedule a nightly review
 

@@ -73,6 +73,114 @@ case "$1 $2" in
 esac
 ''')
 
+    def test_agent_install_preview_and_headless_confirmation(self):
+        installer = str(ROOT/'install.sh')
+        before = list(self.home.rglob('*'))
+        self.fake('codex', 'touch "$CALL_LOG"')
+        result = self.run_cmd('bash', installer, '--dry-run', '--json', '--wiki', str(self.wiki))
+        plan = json.loads(result.stdout)
+        self.assertTrue(plan['dry_run'])
+        self.assertEqual(plan['agents'], ['codex'])
+        self.assertIn(str(self.home/'.codex/skills/brain-keeper'), plan['managed_links'])
+        self.assertEqual(before, list(self.home.rglob('*')))
+        self.assertFalse(Path(self.env['CALL_LOG']).exists())
+        refused = self.run_cmd('bash', installer, '--json', ok=False, input='')
+        self.assertIn('--yes', refused.stderr)
+        self.assertIn('error', json.loads(refused.stdout))
+        self.assertFalse(self.wiki.exists())
+        self.wiki.mkdir()
+        self.install('--require-brain', ok=False)
+        self.assertEqual(list(self.wiki.iterdir()), [])
+        self.fake('codex', '[[ "$*" == "login status" ]] || exit 99')
+        live = json.loads(self.install('--json').stdout)
+        self.assertEqual(live['authentication'], 'signed in')
+        self.assertEqual(live['managed_links'], plan['managed_links'])
+
+    def test_discover_registered_and_bounded(self):
+        vault = self.base/'remote vault'
+        brain = vault/'Brain'
+        brain.mkdir(parents=True)
+        (brain/'Brain Index.md').write_text('do not print this')
+        registry = self.home/'.config/obsidian/obsidian.json'
+        registry.parent.mkdir(parents=True)
+        registry.write_text(json.dumps({'vaults': {'key': {'path': str(vault)}}}))
+        (self.home/'shortcut').symlink_to(brain)
+        result = self.run_cmd('bash', str(ROOT/'install.sh'), '--discover', '--json')
+        self.assertNotIn('do not print', result.stdout)
+        self.assertEqual(json.loads(result.stdout)['brains'], [str(brain)])
+        self.install()
+        cli = str(self.home/'.local/bin/quickbrain')
+        self.assertEqual(json.loads(self.run_cmd(cli, 'discover', '--root', str(self.home),
+                                                '--json').stdout)['brains'], [])
+        report = json.loads(self.run_cmd(cli, 'discover', '--json').stdout)
+        self.assertEqual(report['configured'], str(self.wiki))
+        self.assertIn(str(vault), report['vaults'])
+        self.assertIn(str(self.wiki), report['brains'])
+
+    def test_headless_requires_initial_index_and_one_client(self):
+        self.fake('ob', """
+case "$1" in
+  sync-status) [[ "$2" == --path && "$3" == "$TEST_VAULT" ]] || exit 3
+    if [[ -f "$HOME/out" ]]; then echo 'Not logged in.'; fi
+    echo 'Sync Configuration:' ;;
+  sync-list-local) printf '{"vaults":[{"path":"%s"}]}' "$TEST_VAULT" ;;
+  sync) [[ "$2" == --path && "$3" == "$TEST_VAULT" ]] || exit 1
+    echo synced >> "$CALL_LOG" ;;
+  *) exit 99 ;;
+esac
+""")
+        self.env['TEST_VAULT'] = str(self.base)
+        opts = ['--mode','existing','--sync','obsidian-headless','--vault',str(self.base)]
+        self.wiki.mkdir()
+        self.install(*opts, ok=False)
+        self.assertEqual(list(self.wiki.iterdir()), [])
+        (self.wiki/'Brain Index.md').write_text('# Brain Index')
+        self.install(*opts, '--vault', str(self.home), ok=False)
+        (self.home/'out').touch()
+        self.assertIn('signed out', self.install(*opts, ok=False).stderr)
+        (self.home/'out').unlink()
+        self.install(*opts)
+        cli = str(self.home/'.local/bin/quickbrain')
+        report = json.loads(self.run_cmd(cli, 'sync', 'status', '--json').stdout)
+        self.assertEqual(report['state'], 'configured')
+        self.assertFalse(Path(self.env['CALL_LOG']).exists())
+        self.run_cmd(cli, 'sync', 'run')
+        self.assertEqual(Path(self.env['CALL_LOG']).read_text(), 'synced\n')
+        self.assertTrue(json.loads(self.run_cmd(cli, 'sync', 'status', '--json').stdout)['last_quickbrain_sync'])
+        self.install('--sync', 'obsidian', ok=False)
+        registry = self.home/'.config/obsidian/obsidian.json'
+        registry.parent.mkdir(parents=True, exist_ok=True)
+        registry.write_text(json.dumps({'vaults': {'key': {'path': str(self.base)}}}))
+        self.assertIn('desktop', self.install(*opts, ok=False).stderr)
+        self.run_cmd(cli, 'sync', 'run', ok=False)
+
+    def test_personal_agent_packages_and_access_check(self):
+        self.install('--runner', 'grok', '--harnesses', 'none')
+        cli = str(self.home/'.local/bin/quickbrain')
+        status = json.loads(self.run_cmd(cli, 'doctor', '--json').stdout)
+        self.assertEqual(status['authentication'], 'unavailable')
+        self.assertEqual(status['sync']['state'], 'local only')
+        self.run_cmd(cli, 'sync', 'run', ok=False)
+        before = set(self.wiki.rglob('*'))
+        verified = json.loads(self.run_cmd(cli,'agent','verify','--write','--json').stdout)
+        self.assertEqual(verified['write'], 'verified')
+        self.assertEqual(before, set(self.wiki.rglob('*')))
+        for platform in ('grok-bot', 'dots'):
+            dest = self.home/platform
+            args = [cli, 'agent', 'setup', platform, '--output', str(dest), '--json']
+            result = json.loads(self.run_cmd(*args).stdout)
+            self.assertEqual(result['access'], 'read')
+            skill = (dest/'SKILL.md').read_text()
+            self.assertIn(verified['location'], skill)
+            self.assertNotIn(str(self.wiki), skill)
+            self.assertIn('Read only. Do not modify', (dest/'instructions.md').read_text())
+            self.run_cmd(*args, ok=False)
+            self.run_cmd(*args, '--output', str(self.wiki/platform), ok=False)
+        for access in ('write', 'maintain'):
+            self.run_cmd(cli, 'agent', 'setup', 'dots', '--access', access,
+                         '--output', str(self.home/access))
+            self.assertNotIn('Read only. Do not modify', (self.home/access/'SKILL.md').read_text())
+
     def test_rerun_keeps_notes_and_saved_path(self):
         self.install('--name', 'Ada', '--prefs', 'precise', '--projects', 'Engine')
         note = self.wiki / 'Entities/Ada.md'

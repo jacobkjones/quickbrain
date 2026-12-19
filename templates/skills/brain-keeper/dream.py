@@ -16,6 +16,7 @@ import time
 import urllib.parse
 
 from keeper import lint, NOTE_DIRS
+import onboarding
 
 HOME = Path.home()
 CONFIG = Path(os.getenv('XDG_CONFIG_HOME', HOME / '.config')) / 'quickbrain/config'
@@ -356,7 +357,17 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog='quickbrain')
     cmds = parser.add_subparsers(dest='command', required=True)
-    cmds.add_parser('sync').add_argument('action', nargs='?', choices=['status'], default='status')
+    discover = cmds.add_parser('discover')
+    discover.add_argument('--root', type=Path)
+    sync = cmds.add_parser('sync')
+    sync.add_argument('action', nargs='?', choices=['status', 'run'], default='status')
+    agent = cmds.add_parser('agent').add_subparsers(dest='action', required=True)
+    setup = agent.add_parser('setup')
+    setup.add_argument('platform', choices=['grok-bot', 'dots'])
+    setup.add_argument('--access', choices=['read', 'write', 'maintain'], default='read')
+    setup.add_argument('--output', type=Path, required=True)
+    verify = agent.add_parser('verify')
+    verify.add_argument('--write', action='store_true')
     for name in ('status', 'lint', 'apply', 'discard', 'compact'):
         cmds.add_parser(name)
     cfg = cmds.add_parser('configure')
@@ -364,25 +375,76 @@ def main():
     for opt in ('model', 'binary', 'sources', 'exclude', 'since'):
         cfg.add_argument('--' + opt)
     cfg.add_argument('--review', choices=['yes','no'])
-    cmds.add_parser('doctor').add_argument('--probe', action='store_true')
+    doctor = cmds.add_parser('doctor')
+    doctor.add_argument('--probe', action='store_true')
+    for sub in (doctor, discover, sync, setup, verify):
+        sub.add_argument('--json', action='store_true')
     dream = cmds.add_parser('dream')
     preview = dream.add_mutually_exclusive_group()
     preview.add_argument('--preview', action='store_true')
     preview.add_argument('--preview-text', action='store_true', help='Show filtered requests locally, including sensitive chat text')
     dream.add_argument('--review', action='store_true')
     args = parser.parse_args()
+    if args.command == 'discover':
+        onboarding.display(onboarding.discover(CONFIG, args.root), args.json)
+        return
     if args.command == 'dream' and args.preview_text:
         args.preview = True
     c = dict(line.split('=',1) for line in CONFIG.read_text().splitlines() if '=' in line)
     wiki = Path(c['wiki']).resolve(strict=True)
     if any((wiki / name).is_symlink() for name in (*NOTE_DIRS, 'Brain Index.md','Brain Changelog.md')):
         raise ValueError('Unsafe wiki symlink')
+    if args.command == 'agent':
+        if args.action == 'verify':
+            report = onboarding.verify_wiki(wiki, args.write)
+        else:
+            report = onboarding.agent_package(c, args.platform, args.access, args.output)
+        onboarding.display(report, args.json)
+        return
+    sync_stamp = STATE / (digest(str(wiki) + '\0' + c.get('vault', ''))[:16] + '.sync')
+    if args.command == 'sync' and args.action == 'status':
+        report = onboarding.sync_info(c)
+        if c['sync'] == 'obsidian-headless':
+            report['last_quickbrain_sync'] = sync_stamp.read_text().strip() if sync_stamp.is_file() else None
+        onboarding.display(report, args.json)
+        if report['state'] == 'error':
+            sys.exit(1)
+        return
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = (STATE / 'keeper.lock').open('a')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        sys.exit('Another Quickbrain dream is running.')
+        raise ValueError('Another Quickbrain dream, sync or maintenance operation is running.')
+    if args.command == 'sync':
+        if c['sync'] != 'obsidian-headless':
+            raise ValueError('sync run requires obsidian-headless. Other providers manage their own sync.')
+        onboarding.headless(wiki, c.get('vault'))
+        result = subprocess.run(['ob', 'sync', '--path', c['vault']], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=900)
+        if result.returncode:
+            raise ValueError('Sync failed. Check ob sync-status and provider logs.')
+        onboarding.verify_wiki(wiki)
+        completed = now()
+        save(sync_stamp, completed)
+        onboarding.display(dict(sync=c['sync'], state='sync completed', completed=completed), args.json)
+        return
+    if args.command == 'doctor':
+        report = onboarding.verify_wiki(wiki)
+        report.update(onboarding.runner_info(c['runner'], c['binary']))
+        report['sync'] = onboarding.sync_info(c)
+        report['probe'] = 'not requested'
+        if args.probe:
+            check_config(c)
+            if invoke(c, PROMPT + '{"pages":[],"samples":[]}') != []:
+                raise ValueError('Unexpected probe response')
+            report.update(probe='passed', authentication='verified by probe')
+        issues = lint(wiki)
+        report['issues'] = issues
+        onboarding.display(report, args.json)
+        if issues or report['sync']['state'] == 'error' or (c.get('nightly') == '1' and not report['executable']):
+            sys.exit(1)
+        return
     path = STATE / (digest(str(wiki))[:16] + '.json')
     pending = path.with_suffix('.review.json')
     state = json.loads(path.read_text()) if path.exists() else {}
@@ -398,35 +460,15 @@ def main():
         check_config(c)
         save(CONFIG, ''.join(f'{k}={v}\n' for k,v in c.items()))
         cmd = 'status'
-    if cmd in ('status','doctor','sync'):
+    if cmd == 'status':
         print('Wiki', wiki, '\nRunner', c['runner'], c['model'], c['binary'],
               '\nSources', c['sources'], 'since', c['since'], 'review', c.get('review','no'),
               '\nLast verified scan', state.get('success','never'), '\nFailures', state.get('failures',0),
               state.get('error',''), '\nLast coverage', state.get('coverage','unknown'), '\nLast nonempty batch', state.get('last_batch','none'))
-        print('Sync', c.get('sync','local'), '' if cmd == 'sync' else '(use quickbrain sync status)')
+        print('Sync', c.get('sync','local'), '(use quickbrain sync status)')
         if pending.exists():
             print('Review waiting', pending)
-        if cmd == 'sync' and c.get('sync') == 'obsidian':
-            vault = next((p for p in [wiki, *wiki.parents] if (p/'.obsidian').is_dir()),None)
-            cli = shutil.which('obsidian')
-            if vault and cli:
-                response = subprocess.run([cli, 'vault='+vault.name, 'sync:status'], text=True,
-                                          capture_output=True, timeout=10)
-                if response.returncode == 0 and 'status:' in response.stdout:
-                    print(response.stdout.strip())
-                else:
-                    print('No sync status. Check the desktop app and CLI.')
-        if cmd == 'sync' and c.get('sync') == 'github':
-            git = subprocess.run(['git','status','--short','--branch'],cwd=wiki, capture_output=True,text=True,check=True)
-            print(git.stdout.splitlines()[0], len(git.stdout.splitlines())-1,'local changes. Remote was not contacted.')
-        if cmd == 'doctor':
-            check_config(c)
-            if args.probe and invoke(c, PROMPT + '{"pages":[],"samples":[]}') != []:
-                raise ValueError('Unexpected probe response')
-            print('Runner probe passed' if args.probe else 'Use doctor --probe for a live model check')
-            cmd = 'lint'
-        else:
-            return
+        return
     if cmd == 'lint':
         issues = lint(wiki)
         for issue in issues:
@@ -514,4 +556,7 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        if '--json' in sys.argv[1:]:
+            print(json.dumps({'error': str(error)}))
+            sys.exit(1)
         sys.exit('Quickbrain: ' + str(error))
