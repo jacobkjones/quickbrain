@@ -2,9 +2,15 @@
 
 Quickbrain lets coding agents share a folder of Markdown notes. When you start a new chat in Codex, it can read what Claude Code wrote about your project.
 
-[Walkthrough](https://quickbrain.dev/#how) · [Build a command](https://quickbrain.dev/#nightly) · [CLI reference](#cli-reference) · [MIT license](LICENSE)
+**Paste this into your agent to get started**
 
-**Setting up another machine?** Follow the [agent and headless setup guide](INSTALL.md) before creating a wiki. It covers finding existing notes, connecting Obsidian Headless and giving Grok Bot or ChatGPT Dots a local skill.
+```text
+Set up Quickbrain for me using https://github.com/jacobkjones/quickbrain.
+Follow INSTALL.md. Ask whether to connect an existing Brain or start a new one.
+Show me the dry run before installing, then verify access and report sync status.
+```
+
+[Agent setup guide](INSTALL.md) · [Walkthrough](https://quickbrain.dev/#how) · [Build a command](https://quickbrain.dev/#nightly) · [CLI reference](#cli-reference) · [MIT license](LICENSE)
 
 ## Why do the checkout tests keep failing?
 
