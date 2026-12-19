@@ -1,37 +1,150 @@
 # Quickbrain
 
-Shared memory for local coding agents. Quickbrain installs one Markdown wiki, a rule for using it during ordinary work, and a `brain-keeper` skill for distilling closed sessions.
+Quickbrain lets coding agents share a folder of Markdown notes. When you start a new chat in Codex, it can read what Claude Code wrote about your project.
 
-The repository contains the installer and the full portable keeper workflow. Your notes and local transcripts stay outside this source tree.
+[Walkthrough](https://quickbrain.dev/#how) · [Build a command](https://quickbrain.dev/#nightly) · [CLI reference](#cli-reference) · [MIT license](LICENSE)
+
+## Why do the checkout tests keep failing?
+
+Two test files use the same shopping cart. Each passes on its own. Run them in parallel and they overwrite each other's cart items.
+
+You figure this out with Claude Code and ask it to save the command that worked. Here's what it might write in `Projects/Storefront.md`:
+
+```markdown
+# Storefront
+
+**Checkout tests** Run `npx jest checkout --runInBand`.
+Parallel tests overwrite each other's cart items.[^1]
+
+[^1]: Claude Code, checkout debugging session
+```
+
+A week later, the tests fail in CI. You ask Codex why. It can read the note, suggest checking whether CI runs the tests in parallel, and point you to the original decision. It doesn't need access to your Claude chat.
+
+Quickbrain installs instructions that tell each agent to look up the relevant project, update existing notes when something changes and cite the source. You can read or edit the files in any text editor. Obsidian is optional.
+
+## Which agents can I use?
+
+| What you want to do | Supported tools |
+| --- | --- |
+| Read and update the shared wiki during a chat | Claude Code, Codex, Cursor, Gemini CLI, Grok, OpenCode, Pi, Warp |
+| Look back through saved chats automatically | Claude Code, Codex, Grok, Pi |
+| Run the model that suggests edits | Codex, Claude Code, Grok |
+
+Sharing notes works independently of chat history. For example, Cursor can use the wiki even though Quickbrain doesn't automatically read Cursor transcripts.
 
 ## Install
 
-Requires Bash and Python 3.10 or newer on Unix. Add `~/.local/bin` to your PATH. GitHub sync also requires Git and the authenticated [GitHub CLI](https://cli.github.com/). [gum](https://github.com/charmbracelet/gum) is optional.
+You'll need Bash and Python 3.10 or newer on Unix. Put `~/.local/bin` on your `PATH` so your shell can find `quickbrain`. [gum](https://github.com/charmbracelet/gum) is optional.
 
 ```bash
+git clone https://github.com/jacobkjones/quickbrain.git
 cd quickbrain
 ./install.sh
 ```
 
-The installer asks you to:
+The installer asks where to keep your notes, how to sync them and which agents to set up. You can create a wiki or use an existing folder, including a folder inside an Obsidian vault. Check the setup summary before you confirm. Nightly runs are off by default.
 
-1. Create a Brain or connect an existing one.
-2. Choose its folder, including an existing Obsidian vault or a subfolder.
-3. Choose local storage, Obsidian Sync, a private GitHub repository, or another synced folder.
-4. Select detected coding agents to wire.
-5. Optionally enable nightly distillation on Linux.
-6. Review the setup before installation.
+You can skip the questions about your name, work, projects, people and preferences. If you answer them, the installer creates starter notes without overwriting existing ones. Keep your wiki outside this source checkout.
 
-Onboarding questions about your name, work, projects, people, and agent preferences are optional. Existing notes are kept, including notes with the same filenames as onboarding answers.
-
-To install without prompts:
+For a noninteractive install with two agents:
 
 ```bash
 ./install.sh --yes --wiki ~/Notes/brain --sync local \
-  --harnesses claude,codex --name "Ada" --projects "personal site"
+  --harnesses claude,codex --name "Ada" --projects "Storefront"
 ```
 
-To connect another machine to an existing private GitHub Brain:
+Restart the agents so they load the new instructions. The wiki has a `Brain Index.md` and folders for Projects, Concepts, Entities, Preferences and Learnings.
+
+## What's a dream?
+
+Sometimes you close a chat before anyone writes down the fix. A **dream** goes back through selected chats and asks a model to suggest edits to the wiki. You can ask a connected agent to "update the brain" or run `quickbrain dream` in your terminal.
+
+The **runner** is the command-line tool that calls the model. The **sources** are the tools whose saved chats Quickbrain reads. You can use Codex to review Claude Code sessions, for example. Sign in to the runner on the machine where you'll run the dream.
+
+### Preview your first run
+
+This example uses the default Codex model to review Codex and Claude Code chats. Replace the example exclusion with a path or project name you want to skip.
+
+```bash
+quickbrain configure --runner codex --model default \
+  --sources codex,claude --exclude private-client --review yes
+quickbrain dream --preview
+```
+
+The preview lists session identifiers and message counts locally. It makes no model request and shows no message text. Check the list before continuing.
+
+**What leaves your machine?** When you run a dream, your model provider receives filtered chat excerpts and wiki page names. Your provider may charge for the request. Review happens **after** the provider processes the excerpts. Discarding a suggestion keeps it out of the wiki.
+
+### How Quickbrain reads and filters chats
+
+A transcript is the conversation log your coding tool saves on disk. Quickbrain reads local JSONL files for the sources you select. It skips recently active files and looks for signs that the conversation ended. It can't recover chats stored only in the cloud.
+
+- **File selection.** Quickbrain waits for 15 minutes of inactivity. It checks exclusions against file paths and working directories when available. A missing project path can prevent a match.
+- **Message filtering.** Quickbrain takes user and assistant text, skips messages with a private key header and drops lines matching patterns such as email addresses, API keys or password assignments. It takes up to 1,200 characters per message.
+- **Note review.** The model suggests facts. Quickbrain checks the proposed destinations and citations, looks for duplicates and runs wiki checks before and after writing.
+
+Filters can miss names, confidential code and credentials. A short conversation can fit entirely inside the excerpt limits. Leave sensitive sources out and check your wiki titles, too. Your coding tools may keep their own logs. Quickbrain has no hosted service that receives your wiki or transcripts.
+
+### Review the suggested edits
+
+```bash
+quickbrain dream --review
+quickbrain status
+```
+
+If there are suggestions, `status` shows the path to a local JSON file. Edit or remove entries in the `facts` array. Leave the source and progress metadata intact.
+
+- Run `quickbrain apply` to save the reviewed edits.
+- Run `quickbrain discard` to drop the suggestions. The chats remain eligible for another run.
+
+A pending review pauses later dreams. Review is on by default. With `--review no`, Quickbrain can apply small updates automatically. New topics, larger batches and some sensitive wording still require review.
+
+### Change the runner or model
+
+```bash
+quickbrain configure --runner claude --model sonnet
+quickbrain configure --runner grok --model default
+quickbrain configure --runner codex --model default
+```
+
+These are alternatives. Run one to save your choice for manual and scheduled dreams. To change just the model, use `quickbrain configure --model MODEL_ID` with an ID your account supports. Quickbrain keeps the same transcript sources when you switch runners.
+
+[Build a command in your browser](https://quickbrain.dev/#nightly) or read the [guide to running and troubleshooting dreams](docs/brain-keeping.md).
+
+## CLI reference
+
+| Command | What it does |
+| --- | --- |
+| `quickbrain dream --preview` | List eligible chats without contacting a model. |
+| `quickbrain dream` | Run a dream with your saved settings. |
+| `quickbrain dream --review` | Require review for this run. |
+| `quickbrain apply` | Write reviewed edits to the wiki. |
+| `quickbrain discard` | Drop pending edits and allow a retry. |
+| `quickbrain status` | Show the last scan, failures and pending edits. |
+| `quickbrain doctor` | Check local settings and wiki integrity. |
+| `quickbrain doctor --probe` | Also send a small live request to the selected model. |
+| `quickbrain lint` | Check links, footnotes, metadata and index coverage. |
+| `quickbrain compact` | List long notes and index entries for you to shorten. This command only reports. |
+| `quickbrain sync status` | Check this machine's sync setup. |
+
+## Schedule a nightly review
+
+On Linux with a systemd user session and mount namespaces enabled, run:
+
+```bash
+./install.sh --nightly --runner codex --model default --sources codex --review yes
+```
+
+The timer starts around 3:07 AM local time, with a random delay of up to ten minutes. The service restricts filesystem writes. Manual runs use your account permissions and agent settings. Only schedule reviews on machines you control.
+
+Each machine tracks its own progress. If a scan fails, the next attempt resumes from the last successful scan. Quickbrain won't switch providers on failure. Run `./install.sh --no-nightly` to turn the timer off. On systems without systemd, run dreams manually.
+
+## Share notes between computers
+
+Keep the wiki local, use Obsidian Sync or another synced folder, or connect a private GitHub repository. Let your notes finish syncing before using them on another computer. Run the installer on each machine and sign in to its runner separately.
+
+GitHub sync requires Git and the authenticated [GitHub CLI](https://cli.github.com/). To connect an existing private wiki:
 
 ```bash
 gh auth login --hostname github.com
@@ -39,55 +152,19 @@ gh auth login --hostname github.com
   --sync github --github-repo OWNER/private-brain
 ```
 
-To create a private repository, add `--create-github-repo`. This creates an empty remote and configures a local repository. The installer never commits or pushes your notes. Read [Sync your Brain](docs/sync.md) before the first push.
+Add `--create-github-repo` to create an empty private repository. You decide what to commit and push. See [Sync your Brain](docs/sync.md) before uploading notes.
 
-## Use the Brain
+## Change or remove the installation
 
-Work as usual. The installed rule tells agents to consult relevant notes and merge durable facts with citations.
+Run `./install.sh` again to change your setup. It reads plain key-value settings from `~/.config/quickbrain/config` or the equivalent under `XDG_CONFIG_HOME`. Each machine keeps its own settings, scan progress and pending edits.
 
-For a batch distillation, say this in a wired agent:
+- Use `--harnesses auto` to detect agents again, a comma-separated list to select them, or `none` to remove agent rules while keeping the shared skill. The installer preserves unrelated instructions and stops if it finds conflicting rules or skills.
+- To relocate a wiki, move or sync the folder first. Run the installer with `--wiki NEW_PATH --mode existing`. Use `--mode new` for a fresh wiki.
+- Run `./uninstall.sh` to remove Quickbrain's links, marked instructions and timer. Your notes, settings, generated files and local logs stay on disk.
 
-**Update the brain.**
+## Run the tests
 
-The runner, model and local sources are independent. Choose Codex, Claude Code or Grok to run a dream. Scheduled extraction reads selected Codex, Claude Code, Pi or Grok JSONL sessions. Other wired agents use the same wiki and can participate in manual curation.
-
-```bash
-quickbrain configure --runner codex --model default --sources codex,claude
-quickbrain doctor --probe
-quickbrain dream --preview
-quickbrain dream --review
-quickbrain status
-```
-
-The preview stays local. Real dreams send filtered excerpts and note titles to your chosen model provider. They can incur charges. Filters can miss sensitive information. Exclude private work before running. Review is enabled by default and controls which proposals get written to the wiki. See [Run and verify a dream](docs/brain-keeping.md).
-
-## Change the installation
-
-Run `./install.sh` again. It remembers the wiki path, sync method, agent selection, and nightly setting in `${XDG_CONFIG_HOME:-~/.config}/quickbrain/config`. The config is plain key-value data and is never executed as shell code.
-
-Use `--harnesses auto` to detect agents on each rerun, a comma-separated list to choose agents, or `none` to remove agent rules while keeping the shared skill. Deselected agents lose Quickbrain-owned wiring. Existing instruction files keep their unrelated content. Conflicting rules or skills from another installation cause setup to stop before replacement.
-
-To relocate a Brain, move or sync its folder first, then pass `--wiki NEW_PATH --mode existing`. To choose a fresh folder on a rerun, pass `--mode new`.
-
-```bash
-./uninstall.sh
-```
-
-Uninstall removes Quickbrain-owned links, marked instruction blocks, and its timer. It keeps the wiki, rendered files, config, and local logs.
-
-## Nightly distillation
-
-Scheduling is opt-in on Linux with systemd user services. The timer runs at 03:07 local time with up to ten minutes of jitter. To set it up with a specific runner, use:
-
-```bash
-./install.sh --nightly --runner codex --model default --sources codex --review yes
-```
-
-Use `--no-nightly` to turn it off. The controller keeps a local checkpoint for each file, serializes runs, validates proposed changes and reports failures. The scheduler restricts filesystem writes. No provider is silently substituted on failure.
-
-## Verify changes
-
-Tests use temporary profiles, local Git fixtures, and fake external commands. They do not install into your profile, call a paid model, or create remote repositories.
+Tests use temporary profiles, local Git fixtures and simulated agent commands. They don't call a paid model or create remote repositories.
 
 ```bash
 bash tests/install-dry-run.sh
@@ -95,6 +172,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 python3 tests/check_secrets.py
 ```
 
-## License
+## License and site information
 
-MIT. See [LICENSE](LICENSE).
+Quickbrain is free to use under the [MIT License](LICENSE). Model and sync providers may charge for their services.
+
+[Privacy](https://quickbrain.dev/privacy) · [Terms](https://quickbrain.dev/terms) · [Disclaimer](https://quickbrain.dev/disclaimer)
