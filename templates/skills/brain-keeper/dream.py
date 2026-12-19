@@ -149,6 +149,8 @@ def extract(path, source, offset, excluded):
                 messages.append((item.get('role', typ), text))
     if any(x in cwd.lower() for x in excluded):
         return None
+    if excluded and not cwd:
+        return None
     if not messages and source == 'grok':
         return []
     if not closed:
@@ -230,26 +232,38 @@ def novel(facts, wiki):
     return selected
 
 
-def propose(c, wiki, found):
-    targets = list(pages(wiki)) + ['Learnings']
+def requests_for(c, wiki, found):
+    excluded = [x.strip().casefold() for x in c.get('exclude', '').split(',') if x.strip()]
+    titles = sorted(t for t in pages(wiki) if not SECRET.search(t)
+                    and not any(x in t.casefold() for x in excluded))
     samples = []
     for i, row in enumerate(found):
         body = '\n'.join(row['messages'])
         for j in range(0, len(body), 24000):
             samples.append({'id':i, 'excerpt':body[j:j+24000]})
-    facts = []
     while samples:
         batch = [samples.pop(0)]
         while samples and sum(len(x['excerpt']) for x in batch) + len(samples[0]['excerpt']) < 32000:
             batch.append(samples.pop(0))
-        answer = invoke(c, PROMPT + json.dumps(dict(pages=targets, samples=batch), ensure_ascii=False))
+        text = '\n'.join(x['excerpt'] for x in batch).casefold()
+        targets = [t for t in titles if re.search(r'(?<!\w)' + re.escape(t.split('/', 1)[1].casefold()) + r'(?!\w)', text)]
+        yield dict(pages=targets + ['Learnings'], samples=batch)
+
+
+def propose(c, wiki, found):
+    facts = []
+    for request in requests_for(c, wiki, found):
+        batch = request['samples']
+        answer = invoke(c, PROMPT + json.dumps(request, ensure_ascii=False))
         if not isinstance(answer, list) or len(answer) > 10:
             raise ValueError('Invalid response size')
         for fact in answer:
             if not isinstance(fact, dict) or type(fact['source']) is not int or fact['source'] not in {s['id'] for s in batch}:
                 raise ValueError('Invalid source')
+            if fact.get('page') not in request['pages']:
+                raise ValueError('Unexpected page for this batch')
             facts.append({**fact, 'source': found[fact['source']]['source']})
-    validate(facts, set(targets), [r['source'] for r in found])
+    validate(facts, set(pages(wiki)) | {'Learnings'}, [r['source'] for r in found])
     return novel(facts, wiki)
 
 
@@ -352,9 +366,13 @@ def main():
     cfg.add_argument('--review', choices=['yes','no'])
     cmds.add_parser('doctor').add_argument('--probe', action='store_true')
     dream = cmds.add_parser('dream')
-    dream.add_argument('--preview', action='store_true')
+    preview = dream.add_mutually_exclusive_group()
+    preview.add_argument('--preview', action='store_true')
+    preview.add_argument('--preview-text', action='store_true', help='Show filtered requests locally, including sensitive chat text')
     dream.add_argument('--review', action='store_true')
     args = parser.parse_args()
+    if args.command == 'dream' and args.preview_text:
+        args.preview = True
     c = dict(line.split('=',1) for line in CONFIG.read_text().splitlines() if '=' in line)
     wiki = Path(c['wiki']).resolve(strict=True)
     if any((wiki / name).is_symlink() for name in (*NOTE_DIRS, 'Brain Index.md','Brain Changelog.md')):
@@ -432,7 +450,12 @@ def main():
         if cmd == 'dream' and args.preview:
             found, gaps = scan(c, state)
             for row in found:
-                print(row['source'], len(row['messages']), 'messages')
+                print(row['source'], len(row['messages']), 'messages', len('\n'.join(row['messages'])), 'characters')
+            print('Runner', c['runner'], 'model', c['model'])
+            for number, request in enumerate(requests_for(c, wiki, found), 1):
+                print('Batch', number, 'titles', json.dumps(request['pages'], ensure_ascii=False))
+                if args.preview_text:
+                    print(json.dumps(request, ensure_ascii=False))
             print(len(found), 'files, deferred', gaps)
             return
         if cmd == 'dream' and not pending.exists():

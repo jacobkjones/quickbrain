@@ -262,7 +262,7 @@ echo claude >> "$CALL_LOG"
 echo '{"facts":[]}'
 ''')
         self.env['EXPECTED_WIKI'] = str(self.wiki)
-        self.install('--harnesses', 'claude', '--runner', 'claude', '--model', 'sonnet', '--nightly', '--since', '2020-01-01')
+        self.install('--harnesses', 'claude', '--runner', 'claude', '--model', 'sonnet', '--nightly', '--sources', 'claude', '--since', '2020-01-01')
         fixture = self.home / '.claude/projects/test.jsonl'
         fixture.parent.mkdir(parents=True, exist_ok=True)
         fixture.write_text(json.dumps({'message':{'role':'assistant','content':'fixture fact'}}))
@@ -299,7 +299,8 @@ echo '{"facts":[]}'
     def test_nightly_lock_refuses_overlap(self):
         self.fake('systemctl', 'exit 0\n')
         self.fake('grok', 'echo invoked >> "$CALL_LOG"\n')
-        self.install('--harnesses', 'grok', '--nightly')
+        self.assertIn('--sources', self.install('--harnesses', 'grok', '--nightly', ok=False).stderr)
+        self.install('--harnesses', 'grok', '--nightly', '--sources', 'grok')
         lock = self.home / '.local/state/quickbrain/keeper.lock'
         lock.parent.mkdir(parents=True, exist_ok=True)
         import fcntl
@@ -358,13 +359,35 @@ cp "$HOME/response" "$2"
 
     def conversation(self, closed=True, cwd='/example', append=False):
         items = [('session_meta',dict(cwd=cwd)), ('event_msg',dict(type='task_started')),
-                 ('response_item',dict(role='user',content=[{'type':'input_text','text':'Use staging.\npassword=do-not-forward'}]))]
+                 ('response_item',dict(role='user',content=[{'type':'input_text','text':'Use staging for Demo.\npassword=do-not-forward'}]))]
         if closed:
             items.append(('event_msg',dict(type='task_complete',last_agent_message='Staging selected.')))
         with self.fixture.open('a' if append else 'w') as out:
             for typ, payload in items:
                 print(json.dumps(dict(type=typ,payload=payload)),file=out)
         os.utime(self.fixture,(time.time()-3600,)*2)
+
+    def test_git_parent_requires_consent(self):
+        self.run_cmd('git', 'init', str(self.base))
+        for sync in ('folder', 'local', 'obsidian'):
+            self.assertIn('--allow-git-wiki', self.install('--sync', sync, ok=False).stderr)
+            self.assertFalse(self.wiki.exists())
+        self.install('--allow-git-wiki')
+
+    def test_preview_scope(self):
+        self.setup_dream()
+        self.conversation(cwd='')
+        self.assertIn('0 files', self.run_cmd(self.cli, 'dream', '--preview').stdout)
+        self.conversation()
+        (self.wiki/'Projects/Unrelated.md').touch()
+        out = self.run_cmd(self.cli, 'dream', '--preview').stdout
+        self.assertIn('Projects/Demo', out)
+        self.assertNotIn('Use staging', out)
+        out = self.run_cmd(self.cli, 'dream', '--preview-text').stdout
+        self.assertIn('Use staging', out)
+        self.assertNotIn('Unrelated', out)
+        self.assertNotIn('do-not-forward', out)
+        self.assertFalse((self.base/'calls').exists())
 
     def test_retry_review_resume_and_no_duplicate(self):
         self.setup_dream()

@@ -43,7 +43,7 @@ cd quickbrain
 ./install.sh
 ```
 
-The installer asks where to keep your notes, how to sync them and which agents to set up. You can create a wiki or use an existing folder, including a folder inside an Obsidian vault. Check the setup summary before you confirm. Nightly runs are off by default.
+The installer asks where to keep your notes, how to sync them and which agents to set up. You can create a wiki or use an existing folder, including a folder inside an Obsidian vault. Check the setup summary before you confirm. Nightly runs are off by default. Keep the wiki outside Git checkouts. If you intentionally keep notes in a trusted Git checkout, pass `--allow-git-wiki` for local, folder or Obsidian setup. GitHub sync has separate [private repository checks](docs/sync.md).
 
 You can skip the questions about your name, work, projects, people and preferences. If you answer them, the installer creates starter notes without overwriting existing ones. Keep your wiki outside this source checkout.
 
@@ -72,19 +72,19 @@ quickbrain configure --runner codex --model default \
 quickbrain dream --preview
 ```
 
-The preview lists session identifiers and message counts locally. It makes no model request and shows no message text. Check the list before continuing.
+The preview shows the runner, model, session IDs, message and character counts, and the titles for each batch. To inspect the filtered text too, run `quickbrain dream --preview-text` in a private terminal. Both previews stay local. A later run scans again, so new chats can change the results.
 
-**What leaves your machine?** When you run a dream, your model provider receives filtered chat excerpts and wiki page names. Your provider may charge for the request. Review happens **after** the provider processes the excerpts. Discarding a suggestion keeps it out of the wiki.
+**What leaves your machine?** When you run a dream, your model provider receives filtered chat excerpts and matching wiki page names. Quickbrain includes a page when its title appears in that batch, plus a generic `Learnings` destination. Your provider may charge for the request. Review happens **after** the provider processes the excerpts. Discarding a suggestion keeps it out of the wiki.
 
 ### How Quickbrain reads and filters chats
 
 A transcript is the conversation log your coding tool saves on disk. Quickbrain reads local JSONL files for the sources you select. It skips recently active files and looks for signs that the conversation ended. It can't recover chats stored only in the cloud.
 
-- **File selection.** Quickbrain waits for 15 minutes of inactivity. It checks exclusions against file paths and working directories when available. A missing project path can prevent a match.
+- **File selection.** Quickbrain waits for 15 minutes of inactivity. It checks exclusions against file paths and working directories when available. With exclusions set, Quickbrain skips chats without a recorded working directory and omits matching note titles. Exclusions do not redact words inside other chats.
 - **Message filtering.** Quickbrain takes user and assistant text, skips messages with a private key header and drops lines matching patterns such as email addresses, API keys or password assignments. It takes up to 1,200 characters per message.
 - **Note review.** The model suggests facts. Quickbrain checks the proposed destinations and citations, looks for duplicates and runs wiki checks before and after writing.
 
-Filters can miss names, confidential code and credentials. A short conversation can fit entirely inside the excerpt limits. Leave sensitive sources out and check your wiki titles, too. Your coding tools may keep their own logs. Quickbrain has no hosted service that receives your wiki or transcripts.
+Filters can miss names, confidential code and credentials. Across batches, the provider can receive every retained message in a conversation. Leave sensitive sources out and check your wiki titles, too. Your coding tools may keep their own logs. Quickbrain has no hosted service that receives your wiki or transcripts.
 
 ### Review the suggested edits
 
@@ -136,7 +136,7 @@ On Linux with a systemd user session and mount namespaces enabled, run:
 ./install.sh --nightly --runner codex --model default --sources codex --review yes
 ```
 
-The timer starts around 3:07 AM local time, with a random delay of up to ten minutes. The service restricts filesystem writes. Manual runs use your account permissions and agent settings. Only schedule reviews on machines you control.
+Confirm the sources before enabling the timer. Noninteractive nightly setup requires an explicit `--sources` list, even on reruns. The timer starts around 3:07 AM local time, with a random delay of up to ten minutes. The service restricts filesystem writes. Manual runs use your account permissions and agent settings. Only schedule reviews on machines you control.
 
 Each machine tracks its own progress. If a scan fails, the next attempt resumes from the last successful scan. Quickbrain won't switch providers on failure. Run `./install.sh --no-nightly` to turn the timer off. On systems without systemd, run dreams manually.
 
@@ -177,3 +177,7 @@ python3 tests/check_secrets.py
 Quickbrain is free to use under the [MIT License](LICENSE). Model and sync providers may charge for their services.
 
 [Privacy](https://quickbrain.dev/privacy) · [Terms](https://quickbrain.dev/terms) · [Disclaimer](https://quickbrain.dev/disclaimer)
+
+## Contributing
+
+See [how to test a change](CONTRIBUTING.md) or [report a security issue privately](SECURITY.md).

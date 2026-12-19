@@ -37,6 +37,7 @@ EXCLUDE="$(config_get exclude)"
 SINCE="$(config_get since "$(date +%F)")"
 REVIEW="$(config_get review yes)"
 RUNNER_SET=0 MODEL_SET=0 SOURCES_SET=0
+ALLOW_GIT_WIKI=0
 YES=0
 CREATE_GITHUB=0
 MODE_SET=0
@@ -50,6 +51,7 @@ usage() {
   cat <<'HELP'
 Usage: ./install.sh [options]
 
+  --allow-git-wiki         Allow a non-GitHub wiki in a trusted Git checkout
   --wiki PATH              Wiki folder (saved path, or ~/Quickbrain)
   --mode new|existing      Create a Brain or connect an existing folder
   --sync METHOD            local, obsidian, github, or folder
@@ -102,6 +104,7 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2 ;;
     --wiki=*) WIKI_ARG="${1#--wiki=}"; WIKI_SET=1; shift ;;
+    --allow-git-wiki) ALLOW_GIT_WIKI=1; shift ;;
     --yes|-y) YES=1; shift ;;
     --nightly) NIGHTLY=1; NIGHTLY_SET=1; shift ;;
     --no-nightly) NIGHTLY=0; NIGHTLY_SET=1; shift ;;
@@ -162,6 +165,20 @@ for name in ('Brain Index.md', 'Brain Changelog.md', 'Projects', 'Concepts', 'En
 PY
 ((SYNC_SET)) || SYNC="$(choose 'Sync method' "$SYNC" local obsidian github folder)"
 case "$SYNC" in local|obsidian|github|folder) ;; *) fail "Unknown sync method: $SYNC" ;; esac
+python3 - "$WIKI" "$SYNC" "$ALLOW_GIT_WIKI" <<'PYTHON'
+from pathlib import Path
+import sys
+wiki = Path(sys.argv[1])
+for parent in (wiki, *wiki.parents):
+    marker = parent / '.git'
+    if marker.exists() or marker.is_symlink():
+        if sys.argv[2] == 'github':
+            if parent == wiki:
+                continue  # qb_github_check verifies this clone and its push URL.
+            sys.exit('Choose a wiki folder outside other Git repositories.')
+        if sys.argv[3] != '1':
+            sys.exit('Private notes could be committed to Git. Choose another folder or pass --allow-git-wiki for a trusted repository.')
+PYTHON
 case "$MODE" in new|existing) ;; *) fail "Unknown Brain mode: $MODE" ;; esac
 [[ "$NIGHTLY" == 0 || "$NIGHTLY" == 1 ]] || fail 'Invalid saved nightly setting.'
 if [[ "$MODE" == existing && "$SYNC" != github ]]; then
@@ -249,7 +266,14 @@ if [[ "$SYNC" == github ]]; then
   printf '  GitHub: %s (private, create=%s; no commits or pushes)\n' "$GITHUB_REPO" "$CREATE_GITHUB"
 fi
 printf '  Runner: %s (%s), model %s\n  Sources: %s since %s, exclusions: %s, review: %s\n' "$RUNNER" "$BINARY" "$MODEL" "$SOURCES" "$SINCE" "${EXCLUDE:-none}" "$REVIEW"
-echo "Dreams send filtered transcript excerpts and note titles to the runner’s model provider. Filtering cannot guarantee removal of sensitive data."
+echo "Dreams send filtered chat text and matching note titles to the model provider. Filtering can miss private data."
+if ((NIGHTLY)); then
+  if ((YES)) || [[ ! -t 0 ]]; then
+    ((SOURCES_SET)) || fail 'For unattended nightly setup, explicitly pass --sources with the approved transcript sources.'
+  else
+    [[ "$(choose 'Allow nightly processing of these sources by this provider?' no yes no)" == yes ]] || fail 'Nightly processing declined. No changes made.'
+  fi
+fi
 [[ "$(choose 'Install this setup?' yes yes no)" == yes ]] || { echo 'Cancelled. No changes made.'; exit 0; }
 
 if [[ "$SYNC" == github ]]; then

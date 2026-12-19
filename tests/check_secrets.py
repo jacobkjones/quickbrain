@@ -22,3 +22,16 @@ for raw in names.split(b'\0'):
 if errors:
     raise SystemExit('Check these files before release: ' + ', '.join(map(str,errors)))
 print('No matching token or local-data patterns.')
+
+# Include deleted files and commit messages from all fetched refs.
+if (root / '.git').exists():
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=root)
+
+    if git('rev-parse', '--is-shallow-repository').strip() == b'true':
+        raise SystemExit('Fetch full history before running the release check.')
+    for entry in git('rev-list', '--objects', '--all').splitlines():
+        oid, _, name = entry.partition(b' ')
+        if pattern.search(name) or pattern.search(git('cat-file', '-p', oid)):
+            raise SystemExit('Review possible private data in Git object ' + oid.decode())
+    print('Checked all fetched Git history.')
