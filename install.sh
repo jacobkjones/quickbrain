@@ -10,6 +10,22 @@ command -v python3 >/dev/null 2>&1 || fail 'python3 is required.'
 [[ "${EUID:-$(id -u)}" -ne 0 ]] || fail 'Do not run as root. Quickbrain installs into a user profile.'
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || fail 'Python 3.10 or newer is required.'
 
+HELPER="$ROOT/templates/skills/brain-keeper/onboarding.py"
+if [[ "${1:-}" == --discover ]]; then
+  shift
+  exec python3 -B "$HELPER" discover "$@"
+fi
+DRY=0 JSON=0 REQUIRE_BRAIN=0
+exec 3>&1
+for arg in "$@"; do
+  if [[ "$arg" == --json ]]; then
+    JSON=1
+    exec >/dev/null
+    trap 'if (( $? != 0 )); then echo "{\"error\":\"Setup failed. See stderr for details.\"}" >&3; fi' EXIT
+    break
+  fi
+done
+
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/quickbrain"
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/quickbrain"
 CONF="$CONF_DIR/config"
@@ -26,6 +42,7 @@ PY
 WIKI_ARG="$(config_get wiki "$HOME/Quickbrain")"
 MODE="$(config_get mode new)"
 SYNC="$(config_get sync local)"
+VAULT="$(config_get vault)"
 GITHUB_REPO="$(config_get github_repo)"
 HARNESS_ARG="$(config_get harnesses auto)"
 NIGHTLY="$(config_get nightly 0)"
@@ -52,9 +69,14 @@ usage() {
 Usage: ./install.sh [options]
 
   --allow-git-wiki         Allow a non-GitHub wiki in a trusted Git checkout
+  --discover [--root PATH] List local Brains and vaults, then exit (use first)
+  --require-brain          Require an existing, readable Brain Index.md
+  --dry-run                Preview setup without changing files
+  --json                   Machine-readable output with --yes, --dry-run or --discover
+  --vault PATH             Local vault root for obsidian-headless
   --wiki PATH              Wiki folder (saved path, or ~/Quickbrain)
   --mode new|existing      Create a Brain or connect an existing folder
-  --sync METHOD            local, obsidian, github, or folder
+  --sync METHOD            local, obsidian, obsidian-headless, github, or folder
   --github-repo OWNER/REPO  Private GitHub repository to clone or reuse
   --create-github-repo     Create that private repository (never pushes notes)
   --harnesses LIST         Comma-separated agents, auto, or none
@@ -82,9 +104,10 @@ HELP
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --runner|--model|--sources|--exclude|--since|--review|--wiki|--mode|--sync|--github-repo|--harnesses|--name|--work|--projects|--people|--prefs)
+    --vault|--runner|--model|--sources|--exclude|--since|--review|--wiki|--mode|--sync|--github-repo|--harnesses|--name|--work|--projects|--people|--prefs)
       [[ $# -ge 2 && "$2" != --* && -n "$2" ]] || fail "Missing value for $1"
       case "$1" in
+        --vault) VAULT="$2" ;;
         --runner) [[ "$RUNNER" == "$2" || "$MODEL_SET" == 1 ]] || MODEL=default; RUNNER="$2"; BINARY=''; RUNNER_SET=1 ;;
         --model) MODEL="$2"; MODEL_SET=1 ;;
         --sources) SOURCES="$2"; SOURCES_SET=1 ;;
@@ -105,6 +128,9 @@ while [[ $# -gt 0 ]]; do
       shift 2 ;;
     --wiki=*) WIKI_ARG="${1#--wiki=}"; WIKI_SET=1; shift ;;
     --allow-git-wiki) ALLOW_GIT_WIKI=1; shift ;;
+    --require-brain) REQUIRE_BRAIN=1; shift ;;
+    --dry-run) DRY=1; YES=1; shift ;;
+    --json) shift ;;
     --yes|-y) YES=1; shift ;;
     --nightly) NIGHTLY=1; NIGHTLY_SET=1; shift ;;
     --no-nightly) NIGHTLY=0; NIGHTLY_SET=1; shift ;;
@@ -113,6 +139,10 @@ while [[ $# -gt 0 ]]; do
     *) fail "Unknown option: $1 (see --help)" ;;
   esac
 done
+
+if ((!YES)) && { ((JSON)) || [[ ! -t 0 ]]; }; then
+  fail 'Use --dry-run to preview, or pass --yes to install without prompts.'
+fi
 
 ask() {
   local prompt="$1" default="${2:-}" ans=''
@@ -145,6 +175,11 @@ credentials and private data. Durable facts need citations; secrets stay out.
 The wiki belongs to you. Sync is optional, and GitHub pushes stay manual.
 NOTICE
 
+if ((REQUIRE_BRAIN)); then
+  ((CREATE_GITHUB == 0)) || fail 'Cannot create a repository with --require-brain.'
+  [[ "$MODE_SET" == 0 || "$MODE" == existing ]] || fail 'Use --mode existing with --require-brain.'
+  MODE=existing MODE_SET=1
+fi
 ((MODE_SET)) || MODE="$(choose 'Brain setup' "$MODE" new existing)"
 ((WIKI_SET)) || WIKI_ARG="$(ask 'Wiki folder (an Obsidian vault or any folder)' "$WIKI_ARG")"
 [[ -n "$WIKI_ARG" ]] || fail 'Wiki folder cannot be empty.'
@@ -163,8 +198,8 @@ for name in ('Brain Index.md', 'Brain Changelog.md', 'Projects', 'Concepts', 'En
     if path.is_symlink():
         raise SystemExit(f'Wiki scaffolding path cannot be a symlink: {path}')
 PY
-((SYNC_SET)) || SYNC="$(choose 'Sync method' "$SYNC" local obsidian github folder)"
-case "$SYNC" in local|obsidian|github|folder) ;; *) fail "Unknown sync method: $SYNC" ;; esac
+((SYNC_SET)) || SYNC="$(choose 'Sync method' "$SYNC" local obsidian obsidian-headless github folder)"
+case "$SYNC" in local|obsidian|obsidian-headless|github|folder) ;; *) fail "Unknown sync method: $SYNC" ;; esac
 python3 - "$WIKI" "$SYNC" "$ALLOW_GIT_WIKI" <<'PYTHON'
 from pathlib import Path
 import sys
@@ -179,6 +214,15 @@ for parent in (wiki, *wiki.parents):
         if sys.argv[3] != '1':
             sys.exit('Private notes could be committed to Git. Choose another folder or pass --allow-git-wiki for a trusted repository.')
 PYTHON
+if [[ "$SYNC" == obsidian-headless ]]; then
+  VAULT="$(ask 'Local root of the synced vault' "$VAULT")"
+  [[ -n "$VAULT" ]] || fail 'Specify --vault PATH for Obsidian Headless.'
+  VAULT="$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).expanduser().resolve())' "$VAULT")"
+  [[ "$MODE" == existing ]] || fail 'Use --mode existing after initial ob sync.'
+  REQUIRE_BRAIN=1
+else
+  VAULT=''
+fi
 case "$MODE" in new|existing) ;; *) fail "Unknown Brain mode: $MODE" ;; esac
 [[ "$NIGHTLY" == 0 || "$NIGHTLY" == 1 ]] || fail 'Invalid saved nightly setting.'
 if [[ "$MODE" == existing && "$SYNC" != github ]]; then
@@ -189,7 +233,12 @@ if [[ "$SYNC" == github ]]; then
   if ((!CREATE_GITHUB && !YES)) && [[ -t 0 ]]; then
     if [[ "$(choose 'GitHub repository' existing existing create-private)" == create-private ]]; then CREATE_GITHUB=1; fi
   fi
-  qb_github_check
+  if ((DRY)); then
+    [[ "$GITHUB_REPO" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$ ]] || fail 'Use OWNER/REPO.'
+    echo 'Remote visibility and authentication will be checked at install time.'
+  else
+    qb_github_check
+  fi
 elif ((CREATE_GITHUB)); then
   fail '--create-github-repo requires --sync github.'
 fi
@@ -222,7 +271,7 @@ if [[ -z "$RUNNER" ]]; then
 fi
 if ((NIGHTLY)); then
   command -v systemctl >/dev/null 2>&1 || fail 'Nightly setup needs Linux systemd. Use --no-nightly.'
-  systemctl --user show-environment >/dev/null 2>&1 || fail 'No systemd user session. Use --no-nightly.'
+  ((DRY)) || systemctl --user show-environment >/dev/null 2>&1 || fail 'No systemd user session. Use --no-nightly.'
   [[ -n "$RUNNER" ]] || fail 'Choose an available runner with --runner.'
   if ((!RUNNER_SET)); then
     choice="$(choose 'Dream runner' "$RUNNER" codex claude grok)"
@@ -240,7 +289,7 @@ if ((NIGHTLY)); then [[ "$BINARY" == /* && -x "$BINARY" ]] || fail 'Runner execu
 [[ "$REVIEW" == yes || "$REVIEW" == no ]] || fail 'Use --review yes or no.'
 [[ "$SOURCES" =~ ^(codex|claude|grok)(,(codex|claude|grok|pi))*$ || "$SOURCES" =~ ^pi(,(codex|claude|grok|pi))*$ ]] || fail 'Invalid sources.'
 [[ "$MODEL" =~ ^[[:alnum:]_][[:alnum:]_./:@+-]{0,119}$ ]] || fail 'Invalid model ID.'
-python3 - "$SINCE" "$EXCLUDE" "$BINARY" "$HARNESS_ARG" "$GITHUB_REPO" "$WIKI" "$ROOT" "$DATA" <<'CHECK'
+python3 - "$SINCE" "$EXCLUDE" "$BINARY" "$HARNESS_ARG" "$GITHUB_REPO" "$WIKI" "$ROOT" "$DATA" "$VAULT" <<'CHECK'
 import datetime, sys
 datetime.datetime.fromisoformat(sys.argv[1])
 if any(len(value.splitlines()) > 1 or '\n' in value or '\r' in value for value in sys.argv[1:]):
@@ -274,12 +323,31 @@ if ((NIGHTLY)); then
     [[ "$(choose 'Allow nightly processing of these sources by this provider?' no yes no)" == yes ]] || fail 'Nightly processing declined. No changes made.'
   fi
 fi
+managed_links() {
+  local name path target
+  while IFS='|' read -r name path target; do
+    if [[ "$name" == shared ]] || qb_selected "$name"; then printf '%s\n' "$path"; fi
+  done < <(qb_link_manifest)
+}
+report() {
+  python3 -B "$HELPER" report "$WIKI" "$SYNC" "$VAULT" "$RUNNER" "$BINARY" "${SELECTED[*]:-}" \
+    "$MODE" "$NIGHTLY" "$DRY" "$JSON" "$CONF" "$DATA" "$GITHUB_REPO" "$MODEL" "$SOURCES" "$REVIEW" "$1" \
+    "$(managed_links)" "$REQUEST_CREATE" "$REQUIRE_BRAIN"
+}
+REQUEST_CREATE="$CREATE_GITHUB"
+if ((DRY)); then
+  echo 'Dry run. No changes made. Remote and runner checks deferred.'
+  report preview >&3
+  exit 0
+fi
+report validate
 [[ "$(choose 'Install this setup?' yes yes no)" == yes ]] || { echo 'Cancelled. No changes made.'; exit 0; }
 
 if [[ "$SYNC" == github ]]; then
   qb_github_prepare
   CREATE_GITHUB=0
   qb_github_check
+  if ((REQUIRE_BRAIN)); then report validate; fi
   for name in 'Brain Index.md' 'Brain Changelog.md' Projects Concepts Entities Preferences Learnings; do
     [[ ! -L "$WIKI/$name" ]] || fail "Unsafe symlink in cloned wiki."
   done
@@ -321,7 +389,7 @@ PY
 }
 render "$ROOT/templates/rules/brain.md" "$DATA/rules/brain.md"
 render "$ROOT/templates/skills/brain-keeper/SKILL.md" "$DATA/skills/brain-keeper/SKILL.md"
-for helper in find-sessions.sh keeper.py dream.py; do
+for helper in find-sessions.sh keeper.py dream.py onboarding.py; do
   cp "$ROOT/templates/skills/brain-keeper/$helper" "$DATA/skills/brain-keeper/$helper"
   chmod +x "$DATA/skills/brain-keeper/$helper"
 done
@@ -340,6 +408,7 @@ qb_unwire
 qb_wire_rules "$DATA/rules/brain.md" "$WIKI"
 qb_wire_skill "$DATA/skills/brain-keeper"
 {
+  printf 'vault=%s\n' "$VAULT"
   printf 'wiki=%s\ndata=%s\nroot=%s\nmode=existing\nsync=%s\ngithub_repo=%s\nharnesses=%s\nnightly=%s\n' \
     "$WIKI" "$DATA" "$ROOT" "$SYNC" "$GITHUB_REPO" "$HARNESS_ARG" "$NIGHTLY"
   printf 'runner=%s\nbinary=%s\nmodel=%s\nsources=%s\nexclude=%s\nsince=%s\nreview=%s\n' "$RUNNER" "$BINARY" "$MODEL" "$SOURCES" "$EXCLUDE" "$SINCE" "$REVIEW"
@@ -357,8 +426,11 @@ elif [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/quickbrain-keeper.ser
   systemctl --user disable --now quickbrain-keeper.timer
 fi
 
+report installed >&3
 printf '\nInstalled.\n  Wiki: %s\n  Config: %s\n' "$WIKI" "$CONF"
 case "$SYNC" in
+  obsidian-headless) echo 'Use quickbrain sync run for one sync. No background process was started.' ;;
+  local) echo 'Local only. No sync service is connected.' ;;
   obsidian) echo 'Next: open the vault in Obsidian, enable Sync in Core plugins, and connect a remote vault in Settings > Sync.'
     echo 'For a Brain subfolder, sync the containing vault. Finish login and encryption setup inside Obsidian.' ;;
   folder) echo 'Next: configure your folder-sync app on each machine and let sync finish before installing there.' ;;
