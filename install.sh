@@ -300,6 +300,8 @@ if [[ -e "$CLI" || -L "$CLI" ]]; then
   [[ "$(readlink "$CLI" || true)" == "$DATA/bin/quickbrain" ]] || fail 'Existing quickbrain command preserved. Choose another install location.'
 fi
 
+# A synced index takes precedence over a fresh profile's default mode.
+if [[ -f "$WIKI/Brain Index.md" ]]; then MODE=existing; fi
 if [[ "$MODE" == new ]]; then
   echo 'Optional onboarding. Existing notes with the same filenames are kept.'
   [[ -n "$NAME" ]] || NAME="$(ask 'Your name' '')"
@@ -308,6 +310,12 @@ if [[ "$MODE" == new ]]; then
   [[ -n "$PEOPLE" ]] || PEOPLE="$(ask 'People or companies (comma-separated)' '')"
   [[ -n "$PREFS" ]] || PREFS="$(ask 'Agent preferences' '')"
 fi
+wiki_setup() {
+  python3 -B "$ROOT/lib/wiki.py" "$1" "$WIKI" --skeleton "$ROOT/templates/wiki" \
+    --name "$NAME" --work "$WORK" --projects "$PROJECTS" --people "$PEOPLE" --prefs "$PREFS"
+}
+WIKI_WRITES='[]'
+if ((DRY)) && [[ "$MODE" == new ]]; then WIKI_WRITES="$(wiki_setup plan)"; fi
 qb_preflight_links
 printf '\nReview setup\n  Wiki: %s\n  Mode: %s\n  Sync: %s\n  Agents: %s\n  Nightly: %s\n' \
   "$WIKI" "$MODE" "$SYNC" "${SELECTED[*]:-(none)}" "$NIGHTLY"
@@ -332,7 +340,7 @@ managed_links() {
 report() {
   python3 -B "$HELPER" report "$WIKI" "$SYNC" "$VAULT" "$RUNNER" "$BINARY" "${SELECTED[*]:-}" \
     "$MODE" "$NIGHTLY" "$DRY" "$JSON" "$CONF" "$DATA" "$GITHUB_REPO" "$MODEL" "$SOURCES" "$REVIEW" "$1" \
-    "$(managed_links)" "$REQUEST_CREATE" "$REQUIRE_BRAIN"
+    "$(managed_links)" "$REQUEST_CREATE" "$REQUIRE_BRAIN" "$WIKI_WRITES"
 }
 REQUEST_CREATE="$CREATE_GITHUB"
 if ((DRY)); then
@@ -399,9 +407,13 @@ chmod +x "$DATA/bin/brain-keeper-nightly.sh" "$DATA/bin/quickbrain"
 mkdir -p "$HOME/.local/bin"
 ln -sfn "$DATA/bin/quickbrain" "$CLI"
 printf 'wiki=%s\n' "$WIKI" > "$DATA/skills/brain-keeper/paths.md"
-python3 "$ROOT/lib/wiki.py" init "$WIKI" --skeleton "$ROOT/templates/wiki"
-python3 "$ROOT/lib/wiki.py" onboard "$WIKI" --name "$NAME" --work "$WORK" \
-  --projects "$PROJECTS" --people "$PEOPLE" --prefs "$PREFS"
+# Check again after a GitHub clone or a sync that finished during setup.
+if [[ "$MODE" == new && ! -e "$WIKI/Brain Index.md" ]]; then
+  wiki_setup init
+else
+  MODE=existing
+  echo 'Existing Brain selected. Skipping starter files and onboarding notes.'
+fi
 
 # Remove only Quickbrain-owned wiring, so deselected agents stop using it.
 qb_unwire

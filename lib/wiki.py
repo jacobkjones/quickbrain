@@ -126,8 +126,18 @@ def onboard(
     projects: str,
     people: str,
     prefs: str,
+    preview: bool = False,
 ) -> list[str]:
     created: list[str] = []
+
+    def add(path: Path, content: str) -> bool:
+        if preview:
+            return not (path.exists() or path.is_symlink() or str(path) in created)
+        return write_new(path, content)
+
+    def index(section: str, bullet: str) -> None:
+        if not preview:
+            update_index(wiki, section, bullet)
 
     if name:
         fn = slug_filename(name)
@@ -136,14 +146,14 @@ def onboard(
         if work:
             bits.append(work.rstrip(".") + ".")
         extra = "## How it works\n\n- **Recorded at install** — captured by the Quickbrain onboarding flow.\n"
-        if write_new(path, note(name, "entity", " ".join(bits), extra_sections=extra)):
-            update_index(wiki, "Entities", f"- [[{fn}]] — {work or 'wiki owner'}")
+        if add(path, note(name, "entity", " ".join(bits), extra_sections=extra)):
+            index("Entities", f"- [[{fn}]] — {work or 'wiki owner'}")
             created.append(str(path))
 
     for proj in split_csv(projects):
         fn = slug_filename(proj)
         path = wiki / "Projects" / f"{fn}.md"
-        added = write_new(
+        added = add(
             path,
             note(
                 proj,
@@ -153,13 +163,13 @@ def onboard(
             ),
         )
         if added:
-            update_index(wiki, "Projects", f"- [[{fn}]] — recorded at install")
+            index("Projects", f"- [[{fn}]] — recorded at install")
             created.append(str(path))
 
     for person in split_csv(people):
         fn = slug_filename(person)
         path = wiki / "Entities" / f"{fn}.md"
-        added = write_new(
+        added = add(
             path,
             note(
                 person,
@@ -169,13 +179,13 @@ def onboard(
             ),
         )
         if added:
-            update_index(wiki, "Entities", f"- [[{fn}]] — recorded at install")
+            index("Entities", f"- [[{fn}]] — recorded at install")
             created.append(str(path))
 
     if prefs:
         title = "Agent defaults"
         path = wiki / "Preferences" / "Agent defaults.md"
-        added = write_new(
+        added = add(
             path,
             note(
                 title,
@@ -186,7 +196,7 @@ def onboard(
             ),
         )
         if added:
-            update_index(wiki, "Preferences", f"- [[Agent defaults]] — standing agent preference from install")
+            index("Preferences", f"- [[Agent defaults]] — standing agent preference from install")
             created.append(str(path))
 
     return created
@@ -194,7 +204,7 @@ def onboard(
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("command", choices=["init", "onboard"])
+    p.add_argument("command", choices=["init", "plan", "onboard"])
     p.add_argument("wiki")
     p.add_argument("--skeleton")
     p.add_argument("--name", default="")
@@ -205,23 +215,32 @@ def main() -> None:
     args = p.parse_args()
     wiki = Path(args.wiki).expanduser().resolve()
 
-    if args.command == "init":
+    if args.command in ("init", "plan"):
+        if (wiki / "Brain Index.md").exists():
+            if args.command == "plan":
+                print("[]")
+            return
         if not args.skeleton:
             raise SystemExit("--skeleton is required for init")
-        initialized = (wiki / "Brain Index.md").is_file()
         for relative in ("Brain Index.md", "Brain Changelog.md", *NOTE_DIRS):
             if (wiki / relative).is_symlink():
                 raise SystemExit(f"Wiki scaffolding path cannot be a symlink: {wiki / relative}")
+        if args.command == "plan":
+            skeleton = Path(args.skeleton)
+            files = {wiki / item.relative_to(skeleton) for item in skeleton.rglob("*") if item.is_file()}
+            planned = {str(f) for f in files if not f.exists() and not f.is_symlink()}
+            planned.add(str(wiki / "Brain Changelog.md"))
+            planned.update(onboard(wiki, args.name, args.work, args.projects, args.people, args.prefs, preview=True))
+            print(json.dumps(sorted(planned)))
+            return
         copy_skeleton(Path(args.skeleton), wiki)
         (wiki / "Projects").mkdir(exist_ok=True)
         (wiki / "Concepts").mkdir(exist_ok=True)
         (wiki / "Entities").mkdir(exist_ok=True)
         (wiki / "Preferences").mkdir(exist_ok=True)
         (wiki / "Learnings").mkdir(exist_ok=True)
-        if not initialized:
-            append_changelog(wiki, f"- {TODAY} — Quickbrain wiki initialized.")
+        append_changelog(wiki, f"- {TODAY} — Quickbrain wiki initialized.")
         print(wiki)
-        return
 
     created = onboard(wiki, args.name, args.work, args.projects, args.people, args.prefs)
     if created:
