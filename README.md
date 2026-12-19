@@ -1,73 +1,100 @@
 # Quickbrain
 
-Shared memory for local coding agents. One markdown wiki; every harness on the machine consults it and lightly updates it while doing real work. A named `brain-keeper` skill runs a batch “dream” only when you ask.
+Shared memory for local coding agents. Quickbrain installs one Markdown wiki, a rule for using it during ordinary work, and a `brain-keeper` skill for distilling closed sessions.
 
-**A dream cycle reads every local transcript it can find** (Grok, Claude Code, Codex, OpenCode, Pi, Warp, Cursor, Gemini). Those files can contain API keys, customer names, and private data. The standing rule is cite-or-omit: durable facts go in the wiki, secrets do not.
-
-This repo is the wiring. It does **not** ship anyone’s personal notes.
+The repository contains the installer and the full portable keeper workflow. Your notes and local transcripts stay outside this source tree.
 
 ## Install
 
+Requires Bash and Python 3.10 or newer on Unix. Add `~/.local/bin` to your PATH. GitHub sync also requires Git and the authenticated [GitHub CLI](https://cli.github.com/). [gum](https://github.com/charmbracelet/gum) is optional.
+
 ```bash
-git clone https://github.com/jacobkjones/quickbrain.git
 cd quickbrain
 ./install.sh
 ```
 
-The script asks optional questions (name, work, projects, people, agent preferences). Every answer can be skipped with Enter. It then:
+The installer asks you to:
 
-1. Creates a wiki folder (default `~/Quickbrain`, or any path you type — Obsidian vault, git repo, iCloud, Syncthing, whatever)
-2. Seeds it with **How Quickbrain Works** plus empty Projects / Entities / Preferences / Learnings
-3. Writes onboarding notes for any answers you gave
-4. Detects coding harnesses already on this machine and installs the always-on rule + `brain-keeper` skill into each
-5. Leaves the nightly timer **off** unless you opt in
+1. Create a Brain or connect an existing one.
+2. Choose its folder, including an existing Obsidian vault or a subfolder.
+3. Choose local storage, Obsidian Sync, a private GitHub repository, or another synced folder.
+4. Select detected coding agents to wire.
+5. Optionally enable nightly distillation on Linux.
+6. Review the setup before installation.
 
-Non-interactive:
+Onboarding questions about your name, work, projects, people, and agent preferences are optional. Existing notes are kept, including notes with the same filenames as onboarding answers.
 
-```bash
-./install.sh --yes --wiki ~/Notes/brain \
-  --name "Ada" --work "independent developer" \
-  --projects "personal site, invoice tool" \
-  --people "Nico" \
-  --prefs "Prefer small diffs and cite sources"
-```
-
-Re-run after you install a new harness. Existing `AGENTS.md` / `WARP.md` / `CLAUDE.md` files are **not** replaced; Quickbrain appends a marked block.
+To install without prompts:
 
 ```bash
-./uninstall.sh   # removes wiring; keeps the wiki
+./install.sh --yes --wiki ~/Notes/brain --sync local \
+  --harnesses claude,codex --name "Ada" --projects "personal site"
 ```
 
-## Day to day
+To connect another machine to an existing private GitHub Brain:
 
-Work as usual. Agents read matching notes and merge durable facts as a side effect.
+```bash
+gh auth login --hostname github.com
+./install.sh --yes --mode existing --wiki ~/Quickbrain \
+  --sync github --github-repo OWNER/private-brain
+```
 
-To distill closed sessions into the wiki, say in any wired harness:
+To create a private repository, add `--create-github-repo`. This creates an empty remote and configures a local repository. The installer never commits or pushes your notes. Read [Sync your Brain](docs/sync.md) before the first push.
+
+## Use the Brain
+
+Work as usual. The installed rule tells agents to consult relevant notes and merge durable facts with citations.
+
+For a batch distillation, say this in a wired agent:
 
 **Update the brain.**
 
-## Wiki location
+The runner, model and local sources are independent. Choose Codex, Claude Code or Grok to run a dream. Scheduled extraction reads selected Codex, Claude Code, Pi or Grok JSONL sessions. Other wired agents use the same wiki and can participate in manual curation.
 
-The wiki is just markdown. Point install at:
+```bash
+quickbrain configure --runner codex --model default --sources codex,claude
+quickbrain doctor --probe
+quickbrain dream --preview
+quickbrain dream --review
+quickbrain status
+```
 
-- a new folder (`~/Quickbrain`)
-- an existing Obsidian vault (or a subfolder of one)
-- a git repository you already sync
+The preview stays local. Real dreams send filtered excerpts and note titles to your chosen model provider. They can incur charges. Filters can miss sensitive information. Exclude private work before running. Review is enabled by default and controls which proposals get written to the wiki. See [Run and verify a dream](docs/brain-keeping.md).
 
-Config lives at `~/.config/quickbrain/config`. Relocate the wiki, update that path, re-run `./install.sh`.
+## Change the installation
 
-## Harnesses
+Run `./install.sh` again. It remembers the wiki path, sync method, agent selection, and nightly setting in `${XDG_CONFIG_HOME:-~/.config}/quickbrain/config`. The config is plain key-value data and is never executed as shell code.
 
-Detected by home directory or binary on `PATH`:
+Use `--harnesses auto` to detect agents on each rerun, a comma-separated list to choose agents, or `none` to remove agent rules while keeping the shared skill. Deselected agents lose Quickbrain-owned wiring. Existing instruction files keep their unrelated content. Conflicting rules or skills from another installation cause setup to stop before replacement.
 
-Grok · Claude Code · Codex · OpenCode · Pi · Warp · Cursor · Gemini CLI
+To relocate a Brain, move or sync its folder first, then pass `--wiki NEW_PATH --mode existing`. To choose a fresh folder on a rerun, pass `--mode new`.
 
-Missing or cloud-only transcript stores are skipped during a dream, not invented.
+```bash
+./uninstall.sh
+```
 
-## Nightly timer
+Uninstall removes Quickbrain-owned links, marked instruction blocks, and its timer. It keeps the wiki, rendered files, config, and local logs.
 
-Off by default. `./install.sh --nightly` enables a systemd user timer around 03:07 that runs `grok -p` (or `claude -p`) with the dream prompt. Only do this on a machine you control.
+## Nightly distillation
+
+Scheduling is opt-in on Linux with systemd user services. The timer runs at 03:07 local time with up to ten minutes of jitter. To set it up with a specific runner, use:
+
+```bash
+./install.sh --nightly --runner codex --model default --sources codex --review yes
+```
+
+Use `--no-nightly` to turn it off. The controller keeps a local checkpoint for each file, serializes runs, validates proposed changes and reports failures. The scheduler restricts filesystem writes. No provider is silently substituted on failure.
+
+## Verify changes
+
+Tests use temporary profiles, local Git fixtures, and fake external commands. They do not install into your profile, call a paid model, or create remote repositories.
+
+```bash
+bash tests/install-dry-run.sh
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 tests/check_secrets.py
+```
 
 ## License
 
-MIT. Tip jar / sponsorship links belong on the GitHub repo when you publish; they are not required to use this.
+MIT. See [LICENSE](LICENSE).

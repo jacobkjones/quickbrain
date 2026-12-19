@@ -1,3 +1,3 @@
 # Brain Changelog
 
-Append-only. Newest at the bottom. Dream cycles add one line per phase.
+Record material wiki updates here. Local scan state stays on each machine.

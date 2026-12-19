@@ -1,3 +1,4 @@
+# Managed by Quickbrain
 [Unit]
 Description=Nightly Quickbrain distillation (brain-keeper)
 After=network-online.target
@@ -7,4 +8,9 @@ Wants=network-online.target
 Type=oneshot
 Nice=10
 TimeoutStartSec=7200
-ExecStart=%h/.local/share/quickbrain/bin/brain-keeper-nightly.sh
+ExecStart="__EXEC_PATH__"
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths="__WIKI_UNIT__" "__STATE_UNIT__"

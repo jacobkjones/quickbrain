@@ -8,8 +8,8 @@ tags:
   - brain
   - brain/concept
 type: concept
-created: 2026-09-02
-updated: 2026-09-02
+created: __TODAY__
+updated: __TODAY__
 description: "Quickbrain is a portable markdown wiki that every local coding harness consults and lightly updates while doing real work, with an on-demand dream cycle that distills closed transcripts."
 ---
 # How Quickbrain Works
@@ -30,15 +30,18 @@ Do not invoke `brain-keeper` during ordinary coding. Daily agents already load t
 
 - **Wiki (data):** this folder. Projects, Concepts, Entities, Preferences, Learnings. This page is `Concepts/How Quickbrain Works.md`.
 - **Wiring:** rendered copies under `~/.local/share/quickbrain/`, symlinked or appended into each detected harness. Re-run `install.sh` after installing a new harness.
-- **Config:** `~/.config/quickbrain/config` points at this wiki so the path can be any directory — an Obsidian vault, a git repo, a cloud-synced folder.
+- **Config:** `~/.config/quickbrain/config`, or the corresponding `XDG_CONFIG_HOME` path, remembers this machine's wiki path, sync choice, selected agents, and nightly setting.
 
 ## How it works
 
 - **Always-on versus dream** — The rule tells every agent to read matching notes and merge durable facts while doing real work. The `brain-keeper` skill runs only for a full distillation, when you ask, or if you enabled the optional nightly timer.
 - **Do not make every agent the Brain Keeper** — Daily agents keep a real task. The Brain is a side effect.
 - **Cite or omit** — Every durable claim footnotes a source the agent actually read. Secrets, tokens, and raw transcripts never go in the wiki.
-- **Crawl local harnesses only** — A dream cycle scans local Grok, Claude Code, Codex, OpenCode, Pi, Warp, Cursor, and Gemini stores. Missing or cloud-only stores are skipped, not invented.
+- **Privacy**. Run `quickbrain dream --preview` to inspect local candidates. Only selected sources participate. The chosen model provider receives filtered excerpts and note titles when a dream runs. Review proposals with `quickbrain status`.
 - **Portable wiki** — Move or sync this folder however you want. Tell install.sh the new path if you relocate it.
+- **Sync choice**. Setup supports local storage, Obsidian Sync, a private GitHub repository, or another synced folder. Obsidian Sync is connected inside Obsidian. GitHub commits and pushes stay manual.
+- **Reruns preserve notes**. Setup adds missing seed files and onboarding notes. It keeps existing notes and refuses to replace another installation's rules or skill links.
+- **Keeper tools**. The installed skill includes read-only source inventory and wiki lint. A coding agent reads eligible sessions and curates the notes. No private configuration repository is needed.
 
 ## See also
 

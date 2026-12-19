@@ -4,22 +4,36 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import re
 import shutil
 from pathlib import Path
 
 TODAY = dt.date.today().isoformat()
+NOTE_DIRS = ("Projects", "Concepts", "Entities", "Preferences", "Learnings")
 
 
 def slug_filename(name: str) -> str:
     cleaned = re.sub(r"[^\w\s\-.]+", "", name, flags=re.UNICODE).strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
-    return cleaned[:80] or "Untitled"
+    return cleaned[:80].strip(". ") or "Untitled"
 
 
 def write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+
+
+def write_new(path: Path, text: str) -> bool:
+    """Onboarding never replaces notes, including symlinks to existing notes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as out:
+            out.write(text if text.endswith("\n") else text + "\n")
+        return True
+    except FileExistsError:
+        print(f"Kept existing note: {path}")
+        return False
 
 
 def note(
@@ -31,16 +45,16 @@ def note(
 ) -> str:
     alias_lines = ""
     if aliases:
-        alias_lines = "aliases:\n" + "".join(f"  - {a}\n" for a in aliases)
+        alias_lines = "aliases:\n" + "".join(f"  - {json.dumps(a, ensure_ascii=False)}\n" for a in aliases)
     return f"""---
-title: "{title}"
+title: {json.dumps(title, ensure_ascii=False)}
 {alias_lines}tags:
   - brain
   - brain/{ntype}
 type: {ntype}
 created: {TODAY}
 updated: {TODAY}
-description: "{body.splitlines()[0].replace('"', "'")[:220]}"
+description: {json.dumps(body.splitlines()[0][:220], ensure_ascii=False)}
 ---
 # {title}
 
@@ -49,24 +63,25 @@ description: "{body.splitlines()[0].replace('"', "'")[:220]}"
 """
 
 
+def stamp_placeholders(path: Path) -> None:
+    if path.suffix.lower() != ".md":
+        return
+    text = path.read_text(encoding="utf-8")
+    if "__TODAY__" not in text:
+        return
+    path.write_text(text.replace("__TODAY__", TODAY), encoding="utf-8")
+
+
 def copy_skeleton(src: Path, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
-    for item in src.iterdir():
-        target = dest / item.name
+    for item in src.rglob("*"):
+        target = dest / item.relative_to(src)
         if item.is_dir():
-            if target.exists():
-                for child in item.iterdir():
-                    cdest = target / child.name
-                    if not cdest.exists():
-                        if child.is_dir():
-                            shutil.copytree(child, cdest)
-                        else:
-                            shutil.copy2(child, cdest)
-            else:
-                shutil.copytree(item, target)
-        else:
-            if not target.exists():
-                shutil.copy2(item, target)
+            target.mkdir(parents=True, exist_ok=True)
+        elif not target.exists() and not target.is_symlink():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, target)
+            stamp_placeholders(target)
 
 
 def append_changelog(wiki: Path, line: str) -> None:
@@ -121,14 +136,14 @@ def onboard(
         if work:
             bits.append(work.rstrip(".") + ".")
         extra = "## How it works\n\n- **Recorded at install** — captured by the Quickbrain onboarding flow.\n"
-        write(path, note(name, "entity", " ".join(bits), extra_sections=extra))
-        update_index(wiki, "Entities", f"- [[{fn}]] — {work or 'wiki owner'}")
-        created.append(str(path))
+        if write_new(path, note(name, "entity", " ".join(bits), extra_sections=extra)):
+            update_index(wiki, "Entities", f"- [[{fn}]] — {work or 'wiki owner'}")
+            created.append(str(path))
 
     for proj in split_csv(projects):
         fn = slug_filename(proj)
         path = wiki / "Projects" / f"{fn}.md"
-        write(
+        added = write_new(
             path,
             note(
                 proj,
@@ -137,13 +152,14 @@ def onboard(
                 extra_sections="## How it works\n\n- **Recorded at install** — captured by the Quickbrain onboarding flow.\n",
             ),
         )
-        update_index(wiki, "Projects", f"- [[{fn}]] — recorded at install")
-        created.append(str(path))
+        if added:
+            update_index(wiki, "Projects", f"- [[{fn}]] — recorded at install")
+            created.append(str(path))
 
     for person in split_csv(people):
         fn = slug_filename(person)
         path = wiki / "Entities" / f"{fn}.md"
-        write(
+        added = write_new(
             path,
             note(
                 person,
@@ -152,13 +168,14 @@ def onboard(
                 extra_sections="## How it works\n\n- **Recorded at install** — captured by the Quickbrain onboarding flow.\n",
             ),
         )
-        update_index(wiki, "Entities", f"- [[{fn}]] — recorded at install")
-        created.append(str(path))
+        if added:
+            update_index(wiki, "Entities", f"- [[{fn}]] — recorded at install")
+            created.append(str(path))
 
     if prefs:
         title = "Agent defaults"
         path = wiki / "Preferences" / "Agent defaults.md"
-        write(
+        added = write_new(
             path,
             note(
                 title,
@@ -168,8 +185,9 @@ def onboard(
                 extra_sections="## How it works\n\n- **Recorded at install** — agents should treat this as a standing preference.\n",
             ),
         )
-        update_index(wiki, "Preferences", f"- [[Agent defaults]] — standing agent preference from install")
-        created.append(str(path))
+        if added:
+            update_index(wiki, "Preferences", f"- [[Agent defaults]] — standing agent preference from install")
+            created.append(str(path))
 
     return created
 
@@ -190,13 +208,18 @@ def main() -> None:
     if args.command == "init":
         if not args.skeleton:
             raise SystemExit("--skeleton is required for init")
+        initialized = (wiki / "Brain Index.md").is_file()
+        for relative in ("Brain Index.md", "Brain Changelog.md", *NOTE_DIRS):
+            if (wiki / relative).is_symlink():
+                raise SystemExit(f"Wiki scaffolding path cannot be a symlink: {wiki / relative}")
         copy_skeleton(Path(args.skeleton), wiki)
         (wiki / "Projects").mkdir(exist_ok=True)
         (wiki / "Concepts").mkdir(exist_ok=True)
         (wiki / "Entities").mkdir(exist_ok=True)
         (wiki / "Preferences").mkdir(exist_ok=True)
         (wiki / "Learnings").mkdir(exist_ok=True)
-        append_changelog(wiki, f"- {TODAY} — Quickbrain wiki initialized.")
+        if not initialized:
+            append_changelog(wiki, f"- {TODAY} — Quickbrain wiki initialized.")
         print(wiki)
         return
 
