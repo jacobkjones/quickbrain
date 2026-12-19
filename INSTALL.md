@@ -37,7 +37,11 @@ For a new local Brain, use these commands instead.
 ./install.sh --yes --json --mode new --sync local --wiki "$HOME/Quickbrain"
 ```
 
-The preview reports the wiki, selected agents, managed links, runner, sources, timer and install paths. It skips network, authentication and provider checks. Review the plan before using `--yes`. An unattended install without confirmation stops. Errors return a nonzero exit code. Keep stderr for diagnosis.
+Check `wiki_writes` for starter files and onboarding notes, `local_writes` for installer and agent files, and `managed_links` for selected skill and rule links. Paths may include private project or person names. Keep the preview local. A GitHub clone can bring down other files that the local preview cannot see.
+
+With `--mode existing` or an existing Brain Index.md, setup skips all starter files and onboarding notes. It leaves missing files missing. An empty `wiki_writes` list means the installer plans no note changes. Use `--require-brain` to refuse a missing or empty index. To initialize an empty folder, choose `--mode new`.
+
+The preview also reports the runner, sources and timer. It skips network, authentication and provider checks. Review the plan before using `--yes`. An unattended install without confirmation stops. Errors return a nonzero exit code. Keep stderr for diagnosis.
 
 Use `--harnesses none` to skip coding-agent rules, or list specific agents such as `--harnesses grok,cursor`. Quickbrain still installs its shared Brain Keeper skill. Do not enable nightly processing without permission to send selected chats to a model provider.
 
@@ -65,7 +69,9 @@ Run one of these commands on the computer where the agent can access the Brain. 
 quickbrain agent setup grok-bot --output "$HOME/quickbrain-bot"
 ```
 
-Ask the Bot to save the generated SKILL.md as a private skill named Quickbrain. Review the files and enable it for the intended Bot under **Connect apps → Private skills**. Check which other Bots can use the library. Use instructions.md for persistent guidance. Grok CLI rules alone do not configure a Bot. See [Grok Bot skills](https://docs.grok.com/grok-bot/skills-routines-and-automations).
+Ask Grok Bot to save the generated SKILL.md as a private skill named Quickbrain. Review the files and check which Bots can use the skill. Send the standing preference paragraph from instructions.md to the intended Bot. Ask it to confirm that it saved the preference. In a fresh chat, ask about a known project and confirm it uses the skill. See [Grok Bot skills](https://docs.grok.com/grok-bot/skills-routines-and-automations).
+
+Grok CLI rules do not configure Grok Bot. Dreams can review supported local CLI transcripts. They cannot fetch hosted Bot chats. For a durable decision from a Bot chat, explicitly ask a write-enabled Bot to save a short, cited note.
 
 ### ChatGPT Dots
 
@@ -73,10 +79,10 @@ Ask the Bot to save the generated SKILL.md as a private skill named Quickbrain. 
 quickbrain agent setup dots --output "$HOME/.agents/skills/quickbrain"
 ```
 
-[Connect the computer to your dot](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot). Review the local skill and copy instructions.md into the dot’s custom instructions. Ask it to use the Quickbrain skill in a local task. If it cannot see the skill, give it the reviewed instructions directly. Connecting Codex alone does not grant the dot computer access.
+[Connect the computer to your dot](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot). Review the local skill and copy the standing preference paragraph from instructions.md into the dot’s custom instructions. Ask it to use the Quickbrain skill in a local task. If it cannot see the skill, give it the reviewed instructions directly. Connecting Codex alone does not grant the dot computer access.
 
 ### Check access
 
-Ask the agent to run `quickbrain agent verify --json` locally, compare the location ID in its instructions and report only whether it matched. If it cannot run the command, leave the setup unverified. Never upload a vault to work around missing access.
+Ask the agent to run `quickbrain agent verify --json` locally, compare the location ID in its instructions and report only whether it matched. On a match, the returned `wiki` field gives the local folder containing Brain Index.md. If the check fails, use `quickbrain discover --json` to diagnose the path before regenerating the skill. If it cannot run the command, leave the setup unverified. Never upload a vault to work around missing access.
 
 The default is `--access read`. Use `--access write` for cited updates or `--access maintain` for maintenance on explicit request. These are instructions. Enforce actual restrictions with operating system and platform permissions. Generated skills do not install a timer or give Quickbrain access to hosted chat history. Remove the dedicated package and disable any saved skill or instructions in the platform to disconnect it.

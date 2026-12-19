@@ -173,6 +173,14 @@ esac
             skill = (dest/'SKILL.md').read_text()
             self.assertIn(verified['location'], skill)
             self.assertNotIn(str(self.wiki), skill)
+            self.assertIn('description: Use whenever a task involves a known client', skill)
+            self.assertIn('returned `wiki` field', skill)
+            self.assertIn('quickbrain discover --json', skill)
+            self.assertIn('local CLI transcripts', skill)
+            guidance = (dest/'instructions.md').read_text()
+            self.assertIn('standing preference', guidance)
+            self.assertNotIn('Connect apps', guidance)
+            self.assertNotIn(str(self.wiki), guidance)
             self.assertIn('Read only. Do not modify', (dest/'instructions.md').read_text())
             self.run_cmd(*args, ok=False)
             self.run_cmd(*args, '--output', str(self.wiki/platform), ok=False)
@@ -180,6 +188,37 @@ esac
             self.run_cmd(cli, 'agent', 'setup', 'dots', '--access', access,
                          '--output', str(self.home/access))
             self.assertNotIn('Read only. Do not modify', (self.home/access/'SKILL.md').read_text())
+
+    def test_existing_index_never_restores_starters(self):
+        self.install()
+        for relative in ('README.md', 'Concepts/How Quickbrain Works.md', 'Projects/.gitkeep',
+                         'Entities/.gitkeep', 'Learnings/.gitkeep', 'Preferences/.gitkeep'):
+            (self.wiki/relative).unlink()
+        (self.wiki/'Projects').rmdir()
+        def snapshot():
+            return {p.relative_to(self.wiki): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for p in self.wiki.rglob('*')}
+        before = snapshot()
+        for mode in ('existing', 'new'):
+            args = ['--mode', mode, '--projects', 'Skip me', '--name', 'Skip me']
+            preview = json.loads(self.install(*args, '--dry-run', '--json').stdout)
+            self.assertEqual(preview['wiki_writes'], [])
+            self.assertEqual(preview['mode'], 'existing')
+            self.install(*args)
+            self.assertEqual(snapshot(), before)
+
+    def test_preview_files_match_new_install(self):
+        args = ['--name', 'Ada', '--people', 'Ada,Charles', '--projects', 'Demo, Demo',
+                '--prefs', 'Short replies']
+        plan = json.loads(self.install(*args, '--dry-run', '--json').stdout)
+        self.assertFalse(self.wiki.exists())
+        self.install(*args)
+        actual = sorted(str(p) for p in self.wiki.rglob('*') if p.is_file())
+        self.assertEqual(plan['wiki_writes'], actual)
+        self.assertIn(str(self.wiki/'Projects/.gitkeep'), actual)
+        self.assertIn(str(self.wiki/'Entities/Charles.md'), actual)
+        self.assertEqual(sorted(str(p) for p in self.home.rglob('*') if p.is_file() and not p.is_symlink()),
+                         plan['local_writes'])
 
     def test_rerun_keeps_notes_and_saved_path(self):
         self.install('--name', 'Ada', '--prefs', 'precise', '--projects', 'Engine')
@@ -202,6 +241,7 @@ esac
             self.install('--mode', 'existing', '--sync', sync)
             self.assertEqual(self.config()['sync'], sync)
             self.assertEqual(custom.read_text(), 'Existing vault content')
+            self.assertEqual(list(self.wiki.iterdir()), [custom])
 
     def test_wiki_cannot_live_in_source_repository(self):
         self.wiki = ROOT / 'private-brain-not-created'
@@ -313,6 +353,7 @@ esac
         self.mock_github()
         self.install('--sync', 'github', '--github-repo', 'example/private-brain', '--mode', 'existing')
         self.assertTrue((self.wiki / '.git').is_dir())
+        self.assertFalse((self.wiki / 'Brain Index.md').exists())
         (self.wiki / 'local.md').write_text('Uncommitted note')
         self.install()
         calls = (self.base / 'calls').read_text()

@@ -54,7 +54,7 @@ cd quickbrain
 
 The installer asks where to keep your notes, how to sync them and which agents to set up. You can create a wiki or use an existing folder, including a folder inside an Obsidian vault. Check the setup summary before you confirm. Nightly runs are off by default. Keep the wiki outside Git checkouts. If you intentionally keep notes in a trusted Git checkout, pass `--allow-git-wiki` for local, folder or Obsidian setup. GitHub sync has separate [private repository checks](docs/sync.md).
 
-You can skip the questions about your name, work, projects, people and preferences. If you answer them, the installer creates starter notes without overwriting existing ones. Keep your wiki outside this source checkout.
+New Brains can include starter notes about your work, projects, people and preferences. With `--mode existing` or an existing `Brain Index.md`, the installer leaves the notes alone, including files you deliberately removed. Check `wiki_writes` in `./install.sh --dry-run --json` before connecting a synced folder.
 
 Run `./install.sh --discover --json` to find local Brains. Preview changes with `./install.sh --dry-run`. For unattended setup, pass `--yes`. Add `--require-brain` to stop if the selected folder lacks a readable Brain Index.md. A detected agent can use notes even if its dream runner is signed out.
 
